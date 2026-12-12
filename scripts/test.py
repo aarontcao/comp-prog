@@ -13,11 +13,33 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BIN = REPO_ROOT / "bin"
+# Allow extra headroom on macOS where first-exec scanning of fresh binaries can stall 5-11s.
+RUN_TIMEOUT = "20" if sys.platform == "darwin" else "5"
+
+
+@contextmanager
+def temp_workdir(prefix: str) -> Iterator[Path]:
+    """Create a temporary test workspace (repo-local on macOS to avoid /var/folders exec stalls)."""
+    base: Path | None = None
+    if sys.platform == "darwin":
+        base = REPO_ROOT / ".cp_test_tmp"
+        base.mkdir(exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=base) as tmp:
+            yield Path(tmp)
+    finally:
+        if base is not None:
+            try:
+                base.rmdir()
+            except OSError:
+                pass
 
 
 def run(cmd: list[str], *, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -67,8 +89,7 @@ def test_compilers_and_sanitizers() -> None:
     if has_clang:
         modes.append(["--clang"])
 
-    with tempfile.TemporaryDirectory(prefix="cp_test_comp_") as tmp:
-        td = Path(tmp)
+    with temp_workdir("cp_test_comp_") as td:
         # 1. Valid multi-test solution testing dbg() with pair<vector<int>, int> and empty tuple<>
         sol = (REPO_ROOT / "templates" / "cf_multi.cc").read_text(encoding="utf-8")
         sol = sol.replace(
@@ -102,16 +123,16 @@ def test_compilers_and_sanitizers() -> None:
         (td / "OOB-1.out").write_text("0\n", encoding="utf-8")
 
         for extra in modes:
-            res = run([sys.executable, str(BIN / "runsamples"), *extra, "A"], cwd=td)
+            res = run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, *extra, "A"], cwd=td)
             assert "ALL PASSED (1/1)" in res.stdout, res.stdout
             assert "Memory:" in res.stdout and "Time:" in res.stdout, res.stdout
             assert "--- stderr (dbg) ---" in res.stdout, res.stdout
 
-            res_fast = run([sys.executable, str(BIN / "runsamples"), "--fast", *extra, "A"], cwd=td)
+            res_fast = run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "--fast", *extra, "A"], cwd=td)
             assert "ALL PASSED (1/1)" in res_fast.stdout, res_fast.stdout
             assert "--- stderr (dbg) ---" not in res_fast.stdout, res_fast.stdout
 
-            res_oob = run([sys.executable, str(BIN / "runsamples"), *extra, "OOB"], cwd=td, check=False)
+            res_oob = run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, *extra, "OOB"], cwd=td, check=False)
             assert res_oob.returncode != 0, f"OOB unexpectedly passed under {extra}: {res_oob.stdout}"
             assert "RTE" in res_oob.stdout, res_oob.stdout
 
@@ -123,8 +144,7 @@ def test_cross_library_compiles() -> None:
         body = snippets[title]["body"]
         return "\n".join(ln.replace("\\}", "}").replace("\\$", "$").replace("\\\\", "\\") for ln in body)
 
-    with tempfile.TemporaryDirectory(prefix="cp_test_libs_") as tmp:
-        td = Path(tmp)
+    with temp_workdir("cp_test_libs_") as td:
         base = (REPO_ROOT / "templates" / "cf_single.cc").read_text(encoding="utf-8")
 
         # Neal: output_vector.cc + miller_rabin.cc
@@ -141,7 +161,7 @@ def test_cross_library_compiles() -> None:
         (td / "N.cc").write_text(neal_src, encoding="utf-8")
         (td / "N-1.in").write_text("\n", encoding="utf-8")
         (td / "N-1.out").write_text("2 3 5 97\n", encoding="utf-8")
-        run([sys.executable, str(BIN / "runsamples"), "N"], cwd=td)
+        run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "N"], cwd=td)
 
         # KACTL: kactl_macros.h + UnionFind.h
         kactl_shim = unescape_snippet("custom: kactl_macros.h")
@@ -157,7 +177,7 @@ def test_cross_library_compiles() -> None:
         (td / "K.cc").write_text(kactl_src, encoding="utf-8")
         (td / "K-1.in").write_text("\n", encoding="utf-8")
         (td / "K-1.out").write_text("1 3\n", encoding="utf-8")
-        run([sys.executable, str(BIN / "runsamples"), "K"], cwd=td)
+        run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "K"], cwd=td)
 
         # Benq: benq_macros.h + DSU (7.6).h
         benq_shim = unescape_snippet("custom: benq_macros.h")
@@ -173,7 +193,7 @@ def test_cross_library_compiles() -> None:
         (td / "B.cc").write_text(benq_src, encoding="utf-8")
         (td / "B-1.in").write_text("\n", encoding="utf-8")
         (td / "B-1.out").write_text("1 3\n", encoding="utf-8")
-        run([sys.executable, str(BIN / "runsamples"), "B"], cwd=td)
+        run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "B"], cwd=td)
 
 
 def test_cf_sample_gen_and_runsamples_modes() -> None:
@@ -200,8 +220,7 @@ def test_cf_sample_gen_and_runsamples_modes() -> None:
 </div>
 </body></html>
 """
-    with tempfile.TemporaryDirectory(prefix="cp_test_cf_") as tmp:
-        td = Path(tmp)
+    with temp_workdir("cp_test_cf_") as td:
         html_file = td / "Problems - Codeforces.html"
         html_file.write_text(sample_html, encoding="utf-8")
 
@@ -219,14 +238,14 @@ def test_cf_sample_gen_and_runsamples_modes() -> None:
             "void run_case() { int n; cin >> n; cout << fixed << setprecision(7) << (n / 2.0 + 1e-7) << '\\n'; }",
         )
         (td / "B.cc").write_text(b_src, encoding="utf-8")
-        res_wa = run([sys.executable, str(BIN / "runsamples"), "B"], cwd=td, check=False)
+        res_wa = run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "B"], cwd=td, check=False)
         assert res_wa.returncode != 0 and "Wrong Answer" in res_wa.stdout
-        res_flt = run([sys.executable, str(BIN / "runsamples"), "--float", "1e-6", "B"], cwd=td)
+        res_flt = run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "--float", "1e-6", "B"], cwd=td)
         assert "ALL PASSED (1/1)" in res_flt.stdout
 
         (td / "B-2.in").write_text("5\n", encoding="utf-8")
         (td / "B-2.out").write_text("inf\n", encoding="utf-8")
-        res_inf = run([sys.executable, str(BIN / "runsamples"), "--float", "1e-6", "-s", "2", "B"], cwd=td, check=False)
+        res_inf = run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "--float", "1e-6", "-s", "2", "B"], cwd=td, check=False)
         assert res_inf.returncode != 0 and "Wrong Answer" in res_inf.stdout
 
         # TLE check
@@ -242,8 +261,7 @@ def test_cf_sample_gen_and_runsamples_modes() -> None:
 
 
 def test_leetcode_and_copy() -> None:
-    with tempfile.TemporaryDirectory(prefix="cp_test_lc_") as tmp:
-        td = Path(tmp)
+    with temp_workdir("cp_test_lc_") as td:
         lc_code = """#ifdef LOCAL
 #include "lc_prelude.h"
 #else
@@ -291,7 +309,7 @@ int main() {
         (td / "Q1-1.in").write_text('[1,null,2,3]\n[[1,2],[3,4]]\n"ok"\n\'\\n\'\n[10,20]\n', encoding="utf-8")
         (td / "Q1-1.out").write_text("[1,3,2]\n", encoding="utf-8")
 
-        res = run([sys.executable, str(BIN / "runsamples"), "Q1"], cwd=td)
+        res = run([sys.executable, str(BIN / "runsamples"), "-t", RUN_TIMEOUT, "Q1"], cwd=td)
         assert "ALL PASSED (1/1)" in res.stdout
 
         copied = run([sys.executable, str(BIN / "cp_copy"), "--stdout", "Q1"], cwd=td).stdout
@@ -303,8 +321,7 @@ int main() {
 
 
 def test_stress_and_hash_and_listen() -> None:
-    with tempfile.TemporaryDirectory(prefix="cp_test_extra_") as tmp:
-        td = Path(tmp)
+    with temp_workdir("cp_test_extra_") as td:
         shutil.copyfile(REPO_ROOT / "templates" / "stress_gen.cc", td / "gen.cc")
         shutil.copyfile(REPO_ROOT / "templates" / "stress_brute.cc", td / "brute.cc")
 
@@ -313,7 +330,7 @@ def test_stress_and_hash_and_listen() -> None:
             "auto s = accumulate(a.begin(), a.end(), int64_t{0}); cout << (s % 2 ? s + 1 : s) << '\\n';",
         )
         (td / "A.cc").write_text(buggy, encoding="utf-8")
-        res = run([sys.executable, str(BIN / "cp_stress"), "A", "brute", "gen", "-n", "20"], cwd=td, check=False)
+        res = run([sys.executable, str(BIN / "cp_stress"), "A", "brute", "gen", "-n", "20", "-t", RUN_TIMEOUT], cwd=td, check=False)
         assert res.returncode != 0 and "FAIL:" in res.stdout
         assert (td / "A-fail.in").is_file() and (td / "A-fail.out").is_file()
 
