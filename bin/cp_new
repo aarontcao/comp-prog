@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Scaffold a contest or practice directory with the right C++23 templates."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+PLATFORM_DEFAULTS: dict[str, tuple[str, str, list[str]]] = {
+    "cf": ("Codeforces", "cf_multi.cc", ["A", "B", "C", "D", "E", "F"]),
+    "atcoder": ("AtCoder", "cf_single.cc", ["A", "B", "C", "D", "E", "F", "G"]),
+    "lc": ("LeetCode", "leetcode.cc", ["Q1", "Q2", "Q3", "Q4"]),
+    "cses": ("Practice", "cf_single.cc", ["A"]),
+    "usaco": ("Practice", "cf_single.cc", ["A", "B", "C"]),
+    "practice": ("Practice", "cf_single.cc", ["A"]),
+}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_new",
+        description="Scaffold a Codeforces, AtCoder, LeetCode, CSES, or USACO contest folder.",
+    )
+    parser.add_argument("platform", choices=sorted(PLATFORM_DEFAULTS.keys()), help="Contest platform")
+    parser.add_argument("name", help="Contest or problem folder name (e.g. Round-1062 or Weekly-480)")
+    parser.add_argument("-p", "--problems", nargs="+", help="Explicit problem stems (default depends on platform)")
+    parser.add_argument("-t", "--template", choices=["cf_multi", "cf_single", "cf_interactive", "leetcode"], help="Template override")
+    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing .cc files")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    repo_root = cp.find_repo_root()
+    folder_root, default_tmpl, default_probs = PLATFORM_DEFAULTS[args.platform]
+    tmpl_file = f"{args.template}.cc" if args.template else default_tmpl
+    probs = args.problems or default_probs
+
+    target_dir = repo_root / folder_root / args.name
+    target_dir.mkdir(parents=True, exist_ok=True)
+    src_tmpl = repo_root / "templates" / tmpl_file
+
+    created = 0
+    for stem in probs:
+        dest = target_dir / f"{stem}.cc"
+        if args.overwrite or not dest.exists():
+            shutil.copyfile(src_tmpl, dest)
+            created += 1
+
+    print(cp.green(f"Ready: {target_dir} ({created} file(s) created from {tmpl_file})"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

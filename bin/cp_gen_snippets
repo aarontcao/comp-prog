@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Generate .vscode/cp.code-snippets locally from the four library code trees in deps.json."""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+PRAGMA_ONCE_RE = re.compile(r"^\s*#\s*pragma\s+once\s*$")
+TOP_BOILERPLATE_RE = re.compile(r"^\s*(#\s*include\s*[<\"].*[\">]|using\s+namespace\s+std\s*;)\s*$")
+MAIN_START_RE = re.compile(r"^int\s+main\s*\(")
+
+
+def slug(text: str) -> str:
+    cleaned = re.sub(r"\s*\([^)]*\)", "", text)
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", cleaned).strip("_").lower()
+    return cleaned or "snippet"
+
+
+def escape_vscode_snippet_line(line: str) -> str:
+    return line.replace("\\", "\\\\").replace("$", "\\$").replace("}", "\\}")
+
+
+def extract_snippet_lines(lines: list[str], *, strip_demo_main: bool = False) -> list[str]:
+    out = [line for line in lines if not PRAGMA_ONCE_RE.match(line)]
+
+    if strip_demo_main:
+        start = 0
+        while start < len(out) and (out[start].strip() == "" or TOP_BOILERPLATE_RE.match(out[start])):
+            start += 1
+        out = out[start:]
+
+        main_idx = None
+        for i, line in enumerate(out):
+            if MAIN_START_RE.match(line):
+                main_idx = i
+                break
+        if main_idx is not None:
+            cut = main_idx
+            while cut > 0 and (
+                out[cut - 1].strip() == ""
+                or out[cut - 1].lstrip().startswith("//")
+                or TOP_BOILERPLATE_RE.match(out[cut - 1])
+            ):
+                cut -= 1
+            out = out[:cut]
+
+    while out and out[0].strip() == "":
+        out.pop(0)
+    while out and out[-1].strip() == "":
+        out.pop()
+    return out
+
+
+def collect_library_files(root: Path, globs: list[str], exclude_globs: list[str]) -> list[Path]:
+    if not root.is_dir():
+        return []
+    matched: set[Path] = set()
+    for pattern in globs:
+        for path in root.glob(pattern):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if any(fnmatch.fnmatch(rel, ex) for ex in exclude_globs):
+                continue
+            matched.add(path)
+    return sorted(matched)
+
+
+def build_snippets(repo_root: Path) -> dict[str, dict]:
+    deps = cp.load_deps(repo_root)
+    snippets: dict[str, dict] = {}
+    used_prefixes: set[str] = set()
+
+    sources = []
+    for entry in deps.get("local_libraries", []):
+        sources.append({
+            "name": entry["name"],
+            "prefix": entry["snippet_prefix"],
+            "root": repo_root / entry["path"],
+            "globs": entry["library_globs"],
+            "excludes": entry.get("exclude_globs", []),
+            "required": False,
+        })
+    for entry in deps.get("submodules", []):
+        sources.append({
+            "name": entry["name"],
+            "prefix": entry["snippet_prefix"],
+            "root": repo_root / entry["library_root"],
+            "globs": entry["library_globs"],
+            "excludes": entry.get("exclude_globs", []),
+            "required": True,
+        })
+
+    for src in sources:
+        files = collect_library_files(src["root"], src["globs"], src["excludes"])
+        if src["required"] and not files:
+            raise RuntimeError(
+                f"Submodule library '{src['name']}' is missing or empty at {src['root']}. "
+                "Run 'git submodule update --init --recursive' first."
+            )
+        for file_path in files:
+            raw_lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            extracted = extract_snippet_lines(raw_lines, strip_demo_main=(src["name"] == "neal"))
+            body_lines = [escape_vscode_snippet_line(line) for line in extracted]
+            if not body_lines:
+                continue
+
+            rel = file_path.relative_to(src["root"])
+            rel_no_ext = rel.with_suffix("")
+            parts = [slug(p) for p in rel_no_ext.parts]
+            base_prefix = f"{src['prefix']}_{parts[-1]}"
+            if base_prefix in used_prefixes:
+                base_prefix = f"{src['prefix']}_{'_'.join(parts[-2:])}"
+            prefix = base_prefix
+            n = 2
+            while prefix in used_prefixes:
+                prefix = f"{base_prefix}_{n}"
+                n += 1
+            used_prefixes.add(prefix)
+
+            title = f"{src['name']}: {rel.as_posix()}"
+            snippets[title] = {
+                "scope": "cpp,c",
+                "prefix": prefix,
+                "body": body_lines,
+                "description": f"Insert {rel.as_posix()} from {src['name']}",
+            }
+
+    return dict(sorted(snippets.items()))
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_gen_snippets",
+        description="Generate local .vscode/cp.code-snippets for VS Code and VSCodium from pinned libraries.",
+    )
+    parser.add_argument("--check", action="store_true", help="Exit non-zero if .vscode/cp.code-snippets is out of date")
+    parser.add_argument("--out", help="Output file path (default: <repo>/.vscode/cp.code-snippets)")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    repo_root = cp.find_repo_root()
+    out_path = Path(args.out).resolve() if args.out else (repo_root / ".vscode" / "cp.code-snippets")
+
+    try:
+        snippets = build_snippets(repo_root)
+    except RuntimeError as exc:
+        print(cp.red(str(exc), stderr=True), file=sys.stderr)
+        return 1
+
+    rendered = json.dumps(snippets, indent=2, ensure_ascii=True) + "\n"
+
+    if args.check:
+        if not out_path.is_file():
+            print(cp.red(f"Missing {out_path}; run bin/cp_gen_snippets.", stderr=True), file=sys.stderr)
+            return 1
+        current = out_path.read_text(encoding="utf-8")
+        if current != rendered:
+            print(cp.red(f"{out_path} is out of date; run bin/cp_gen_snippets.", stderr=True), file=sys.stderr)
+            return 1
+        print(cp.green(f"Snippets up to date ({len(snippets)} entries in {out_path.name})."))
+        return 0
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(rendered, encoding="utf-8")
+    print(cp.green(f"Wrote {len(snippets)} snippets to {out_path}."))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

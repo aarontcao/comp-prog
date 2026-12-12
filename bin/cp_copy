@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Copy a solution to the clipboard (OSC 52 over SSH / pbcopy / wl-copy / xclip); strips LOCAL on LeetCode."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+IF_OPEN_RE = re.compile(r"^#\s*(?:if|ifdef|ifndef)\b")
+LOCAL_OPEN_RE = re.compile(r"^#\s*(?:ifdef\s+LOCAL\b|if\s+defined\s*\(\s*LOCAL\s*\)\s*$)")
+ELSE_RE = re.compile(r"^#\s*else\b")
+ELIF_RE = re.compile(r"^#\s*elif\b(.*)")
+ENDIF_RE = re.compile(r"^#\s*endif\b")
+
+
+def strip_ifdef_local(text: str) -> str:
+    """Remove #ifdef LOCAL ... #endif blocks cleanly, keeping any matching #else branch."""
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    # Stack entries: ("normal", None) | ("local_skip", False) | ("local_else", True)
+    stack: list[str] = []
+
+    for line in lines:
+        stripped = line.strip()
+        skipping = any(state == "local_skip" for state in stack)
+
+        if LOCAL_OPEN_RE.match(stripped):
+            stack.append("local_skip")
+            continue
+
+        if IF_OPEN_RE.match(stripped):
+            stack.append("normal")
+            if not skipping:
+                out.append(line)
+            continue
+
+        if ELSE_RE.match(stripped) and stack:
+            top = stack[-1]
+            if top == "local_skip":
+                stack[-1] = "local_else"
+                continue
+            if not skipping:
+                out.append(line)
+            continue
+
+        m_elif = ELIF_RE.match(stripped)
+        if m_elif and stack:
+            top = stack[-1]
+            if top == "local_skip":
+                stack[-1] = "normal"
+                parent_skipping = any(state == "local_skip" for state in stack[:-1])
+                if not parent_skipping:
+                    out.append(f"#if{m_elif.group(1)}\n")
+                continue
+            if not skipping:
+                out.append(line)
+            continue
+
+        if ENDIF_RE.match(stripped) and stack:
+            top = stack.pop()
+            if top in ("local_skip", "local_else"):
+                continue
+            if not any(state == "local_skip" for state in stack):
+                out.append(line)
+            continue
+
+        if not skipping:
+            out.append(line)
+
+    cleaned = "".join(out).strip() + "\n"
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned
+
+
+def looks_like_leetcode(src: Path, text: str) -> bool:
+    if "class Solution" in text and "lc_prelude.h" in text:
+        return True
+    return "LeetCode" in src.parts and "class Solution" in text
+
+
+def write_osc52(data: bytes) -> bool:
+    encoded = base64.b64encode(data).decode("ascii")
+    seq = f"\033]52;c;{encoded}\a"
+    if os.environ.get("TMUX"):
+        seq = f"\033Ptmux;\033{seq}\033\\"
+    try:
+        with open("/dev/tty", "wb") as tty:
+            tty.write(seq.encode("ascii"))
+            tty.flush()
+        return True
+    except OSError:
+        return False
+
+
+def _run_clip_cmd(cmd: list[str], data: bytes) -> bool:
+    try:
+        subprocess.run(
+            cmd,
+            input=data,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5.0,
+            check=True,
+        )
+        return True
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def copy_to_clipboard(text: str) -> str:
+    data = text.encode("utf-8")
+
+    # Prefer OSC 52 first in SSH sessions (even when SSHing into macOS).
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+        if write_osc52(data):
+            return "OSC 52"
+
+    if sys.platform == "darwin" and shutil.which("pbcopy"):
+        if _run_clip_cmd(["pbcopy"], data):
+            return "pbcopy"
+
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+        if _run_clip_cmd(["wl-copy"], data):
+            return "wl-copy"
+
+    if os.environ.get("DISPLAY"):
+        if shutil.which("xclip") and _run_clip_cmd(["xclip", "-selection", "clipboard"], data):
+            return "xclip"
+        if shutil.which("xsel") and _run_clip_cmd(["xsel", "--clipboard", "--input"], data):
+            return "xsel"
+
+    if write_osc52(data):
+        return "OSC 52"
+
+    raise RuntimeError("No clipboard backend available (tried OSC 52, pbcopy, wl-copy, xclip, xsel)")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_copy",
+        description="Copy a C++ solution to the clipboard (auto-strips #ifdef LOCAL on LeetCode files).",
+    )
+    parser.add_argument("target", help="Problem stem or source file (e.g. A, A.cc, Q1)")
+    parser.add_argument("--raw", action="store_true", help="Copy raw file without stripping #ifdef LOCAL")
+    parser.add_argument("--strip-local", action="store_true", help="Force stripping #ifdef LOCAL blocks")
+    parser.add_argument("--stdout", action="store_true", help="Print output to stdout instead of copying")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    try:
+        src = cp.resolve_source(args.target)
+    except FileNotFoundError as exc:
+        print(cp.red(str(exc), stderr=True), file=sys.stderr)
+        return 1
+
+    text = src.read_text(encoding="utf-8")
+    stripped = False
+    if not args.raw and (args.strip_local or looks_like_leetcode(src, text)):
+        text = strip_ifdef_local(text)
+        stripped = True
+
+    if args.stdout:
+        sys.stdout.write(text)
+        return 0
+
+    try:
+        backend = copy_to_clipboard(text)
+    except RuntimeError as exc:
+        print(cp.red(str(exc), stderr=True), file=sys.stderr)
+        return 1
+
+    note = " (stripped #ifdef LOCAL)" if stripped else ""
+    print(cp.green(f"Copied {src.name} ({len(text.splitlines())} lines) via {backend}{note}."))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

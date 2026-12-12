@@ -1,0 +1,14 @@
+If:
+  PathExclude: .*\.c$
+CompileFlags:
+  Add:
+    - -std=c++23
+    - -Wall
+    - -Wextra
+    - -Wshadow
+    - -Wconversion
+    - -Wno-sign-conversion
+    - -DLOCAL
+    - -DNEAL_DEBUG
+Diagnostics:
+  UnusedIncludes: None

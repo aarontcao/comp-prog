@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Parse a saved Codeforces 'Problems - Codeforces.html' page into samples and .cc files."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+VOID_ELEMENTS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr",
+})
+
+
+@dataclass
+class ParsedProblem:
+    index: str
+    title: str
+    statement_text: str = ""
+    samples: list[tuple[str, str]] = field(default_factory=list)
+
+
+class CodeforcesProblemsParser(HTMLParser):
+    """Stdlib HTMLParser for Codeforces complete-problems or single-problem pages."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.problems: list[ParsedProblem] = []
+        self._cur: ParsedProblem | None = None
+        self._stack: list[tuple[str, set[str]]] = []
+
+        self._in_title = False
+        self._title_buf: list[str] = []
+
+        self._in_statement = False
+        self._stmt_depth = 0
+        self._stmt_buf: list[str] = []
+
+        self._sample_role: str | None = None
+        self._in_pre = False
+        self._pre_has_line_divs = False
+        self._pre_lines: list[str] = []
+        self._cur_line_buf: list[str] = []
+        self._in_line_div = False
+        self._pending_inputs: list[str] = []
+        self._pending_outputs: list[str] = []
+
+    def _flush_problem(self) -> None:
+        if self._cur is None:
+            return
+        for inp, out in zip(self._pending_inputs, self._pending_outputs):
+            self._cur.samples.append((inp, out))
+        self._cur.statement_text = " ".join("".join(self._stmt_buf).split())
+        self.problems.append(self._cur)
+        self._cur = None
+        self._pending_inputs.clear()
+        self._pending_outputs.clear()
+        self._stmt_buf.clear()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        attr_map = dict(attrs)
+        classes = set((attr_map.get("class") or "").split())
+
+        if tag in VOID_ELEMENTS:
+            if self._in_pre and tag == "br":
+                self._cur_line_buf.append("\n")
+            return
+
+        self._stack.append((tag, classes))
+
+        if tag == "div" and "problem-statement" in classes:
+            self._flush_problem()
+            self._cur = ParsedProblem(index="", title="")
+            self._in_statement = True
+            self._stmt_depth = len(self._stack)
+            return
+
+        if not self._in_statement or self._cur is None:
+            return
+
+        if tag == "div" and "title" in classes and not self._cur.title:
+            self._in_title = True
+            self._title_buf.clear()
+
+        if tag == "div" and "input" in classes and self._has_ancestor_class("sample-test"):
+            self._sample_role = "input"
+        elif tag == "div" and "output" in classes and self._has_ancestor_class("sample-test"):
+            self._sample_role = "output"
+
+        if tag == "pre" and self._sample_role in ("input", "output"):
+            self._in_pre = True
+            self._pre_has_line_divs = False
+            self._pre_lines = []
+            self._cur_line_buf = []
+            self._in_line_div = False
+        elif self._in_pre and tag == "div" and "test-example-line" in classes:
+            self._pre_has_line_divs = True
+            self._in_line_div = True
+            self._cur_line_buf = []
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if self._in_pre and tag == "br":
+            self._cur_line_buf.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag in VOID_ELEMENTS or not self._stack:
+            return
+
+        # Pop down to the nearest matching open tag so stray unclosed tags never corrupt depth.
+        match_idx = None
+        for i in range(len(self._stack) - 1, -1, -1):
+            if self._stack[i][0] == tag:
+                match_idx = i
+                break
+        if match_idx is None:
+            return
+
+        popped_tag, popped_classes = self._stack[match_idx]
+        del self._stack[match_idx:]
+
+        if self._in_title and popped_tag == "div" and "title" in popped_classes:
+            self._in_title = False
+            raw_title = "".join(self._title_buf).strip()
+            if self._cur is not None:
+                self._cur.title = raw_title
+                m = re.match(r"^([A-Za-z][A-Za-z0-9]*)\s*\.", raw_title)
+                self._cur.index = m.group(1) if m else f"P{len(self.problems) + 1}"
+
+        if self._in_pre and self._in_line_div and popped_tag == "div" and "test-example-line" in popped_classes:
+            self._pre_lines.append("".join(self._cur_line_buf))
+            self._cur_line_buf = []
+            self._in_line_div = False
+
+        if self._in_pre and popped_tag == "pre":
+            self._in_pre = False
+            if self._pre_has_line_divs:
+                text = "\n".join(line.rstrip("\r") for line in self._pre_lines)
+            else:
+                text = "".join(self._cur_line_buf).replace("\r\n", "\n")
+                if text.startswith("\n"):
+                    text = text[1:]
+            text = text.rstrip("\n") + "\n" if text.strip() else ""
+            if self._sample_role == "input":
+                self._pending_inputs.append(text)
+            elif self._sample_role == "output":
+                self._pending_outputs.append(text)
+            self._sample_role = None
+
+        if self._in_statement and len(self._stack) < self._stmt_depth:
+            self._in_statement = False
+            self._flush_problem()
+
+    def handle_data(self, data: str) -> None:
+        if not self._in_statement:
+            return
+        if self._in_title:
+            self._title_buf.append(data)
+        if self._in_pre:
+            self._cur_line_buf.append(data)
+        else:
+            self._stmt_buf.append(data)
+
+    def _has_ancestor_class(self, cls: str) -> bool:
+        return any(cls in classes for _, classes in self._stack)
+
+    def close(self) -> None:
+        super().close()
+        self._flush_problem()
+
+
+MULTI_CASE_RE = re.compile(
+    r"(number of test cases|multiple test cases|contains\s+t\s*\(|first line contains a single integer\s+t\b|first line of the input contains an integer\s+t\b)",
+    re.IGNORECASE,
+)
+
+
+def is_multi_test(problem: ParsedProblem) -> bool:
+    return bool(MULTI_CASE_RE.search(problem.statement_text))
+
+
+def find_default_html() -> Path | None:
+    candidates = [
+        Path.cwd() / "Problems - Codeforces.html",
+        Path.home() / "Downloads" / "Problems - Codeforces.html",
+    ]
+    for c in candidates:
+        if c.is_file():
+            return c
+    downloads = Path.home() / "Downloads"
+    if downloads.is_dir():
+        matches = sorted(
+            (p for p in downloads.glob("*Codeforces*.html") if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if matches:
+            return matches[0]
+    return None
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cf_sample_gen",
+        description="Extract Codeforces samples and starter .cc files from a saved Problems HTML file.",
+    )
+    parser.add_argument("html_file", nargs="?", help="Path to saved Problems - Codeforces.html")
+    parser.add_argument("-o", "--out-dir", default=".", help="Target directory (default: current directory)")
+    parser.add_argument("--template", choices=["auto", "multi", "single", "interactive"], default="auto")
+    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing .cc files")
+    parser.add_argument("--commit", action="store_true", help="Optionally git add + commit generated files")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    html_path = Path(args.html_file).expanduser() if args.html_file else find_default_html()
+    if html_path is None or not html_path.is_file():
+        print(
+            cp.red("No Codeforces HTML file found. Save the contest Problems page or pass its path.", stderr=True),
+            file=sys.stderr,
+        )
+        return 1
+
+    raw_html = html_path.read_text(encoding="utf-8", errors="replace")
+    parser = CodeforcesProblemsParser()
+    parser.feed(raw_html)
+    parser.close()
+
+    if not parser.problems:
+        print(cp.red(f"No Codeforces problem statements found in {html_path}", stderr=True), file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    repo_root = cp.find_repo_root()
+    templates_dir = repo_root / "templates"
+
+    created_files: list[Path] = []
+    for prob in parser.problems:
+        idx = re.sub(r"[^A-Za-z0-9_]", "", prob.index) or "P"
+        if args.template == "auto":
+            tmpl_name = "cf_multi.cc" if is_multi_test(prob) else "cf_single.cc"
+        elif args.template == "multi":
+            tmpl_name = "cf_multi.cc"
+        elif args.template == "single":
+            tmpl_name = "cf_single.cc"
+        else:
+            tmpl_name = "cf_interactive.cc"
+
+        cc_path = out_dir / f"{idx}.cc"
+        if args.overwrite or not cc_path.exists():
+            shutil.copyfile(templates_dir / tmpl_name, cc_path)
+            created_files.append(cc_path)
+
+        for sample_num, (inp, out) in enumerate(prob.samples, start=1):
+            in_path = out_dir / f"{idx}-{sample_num}.in"
+            out_path = out_dir / f"{idx}-{sample_num}.out"
+            in_path.write_text(inp, encoding="utf-8")
+            out_path.write_text(out, encoding="utf-8")
+            created_files.extend([in_path, out_path])
+
+        print(f"  {cp.bold(idx)}: {prob.title} ({len(prob.samples)} sample(s), {tmpl_name})")
+
+    if args.commit and created_files:
+        add_res = subprocess.run(["git", "add", "--", *[str(p) for p in created_files]], cwd=out_dir)
+        if add_res.returncode != 0:
+            print(cp.red("git add failed.", stderr=True), file=sys.stderr)
+            return add_res.returncode
+        cmt_res = subprocess.run(["git", "commit", "-m", f"Scaffold {out_dir.name} samples"], cwd=out_dir)
+        if cmt_res.returncode != 0:
+            print(cp.red("git commit failed.", stderr=True), file=sys.stderr)
+            return cmt_res.returncode
+
+    print(cp.green(f"Generated {len(parser.problems)} problem(s) in {out_dir}."))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

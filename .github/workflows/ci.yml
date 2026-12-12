@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check toolchain versions
+        run: |
+          g++ --version || true
+          clang++ --version || true
+          python3 --version
+
+      - name: Verify submodule dependency lock
+        run: python3 bin/cp_deps verify
+
+      - name: Generate and verify local VS Code snippets
+        run: |
+          python3 bin/cp_gen_snippets
+          python3 bin/cp_gen_snippets --check
+
+      - name: Smoke-test setup.sh in isolated HOME
+        run: |
+          bash -n scripts/setup.sh
+          TMP_HOME="$(mktemp -d)"
+          HOME="$TMP_HOME" SHELL=/bin/bash ./scripts/setup.sh || true
+          test -f "$TMP_HOME/.bashrc"
+          grep -Fq "bin/cp_env.sh" "$TMP_HOME/.bashrc"
+          rm -rf "$TMP_HOME"
+
+      - name: Run end-to-end verification suite
+        run: python3 scripts/test.py

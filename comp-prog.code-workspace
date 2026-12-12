@@ -1,0 +1,41 @@
+{
+  "folders": [
+    {
+      "path": "."
+    }
+  ],
+  "settings": {
+    "clangd.arguments": [
+      "--background-index",
+      "--clang-tidy",
+      "--header-insertion=never",
+      "--completion-style=detailed"
+    ],
+    "editor.formatOnSave": false,
+    "files.associations": {
+      "*.cc": "cpp",
+      "*.h": "cpp"
+    },
+    "files.exclude": {
+      "**/.cp_cache": true,
+      "**/.git": true,
+      "**/__pycache__": true,
+      "Programs/kactl/stress-tests": true,
+      "Programs/kactl/old-unit-tests": true,
+      "Programs/kactl/doc": true,
+      "Programs/benq/Contests": true,
+      "Programs/benq/Implementations/content/contest/old": true
+    },
+    "search.exclude": {
+      "**/.cp_cache": true,
+      "Programs/kactl/stress-tests": true,
+      "Programs/kactl/old-unit-tests": true,
+      "Programs/kactl/doc": true,
+      "Programs/kactl/build": true,
+      "Programs/benq/Contests": true,
+      "Programs/benq/Implementations/content/contest/old": true,
+      "**/*.pdf": true,
+      "**/*.tex": true
+    }
+  }
+}

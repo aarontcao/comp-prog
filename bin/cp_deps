@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Verify pinned submodule SHAs, inspect upstream drift, and safely update deps.json."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+def git(cwd: Path, *args: str) -> str:
+    res = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed in {cwd}: {res.stderr.strip()}")
+    return res.stdout.strip()
+
+
+def cmd_verify(repo_root: Path) -> int:
+    deps = cp.load_deps(repo_root)
+    ok = True
+
+    for sub in deps["submodules"]:
+        name = sub["name"]
+        rel_path = sub["path"]
+        expected = sub["commit"]
+        sub_dir = repo_root / rel_path
+
+        if not sub_dir.is_dir() or not (sub_dir / ".git").exists():
+            print(cp.red(f"[FAIL] {name}: submodule not initialized at {rel_path}", stderr=True), file=sys.stderr)
+            ok = False
+            continue
+
+        actual = git(sub_dir, "rev-parse", "HEAD")
+        dirty = git(sub_dir, "status", "--porcelain")
+
+        index_line = subprocess.run(
+            ["git", "ls-files", "--stage", "--", rel_path],
+            cwd=repo_root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).stdout.strip()
+        index_sha = index_line.split()[1] if len(index_line.split()) >= 2 else None
+
+        if actual != expected:
+            print(
+                cp.red(f"[DRIFT] {name}: checkout {actual[:12]} != deps.json {expected[:12]}", stderr=True),
+                file=sys.stderr,
+            )
+            ok = False
+        elif index_sha and index_sha != expected:
+            print(
+                cp.red(f"[DRIFT] {name}: gitlink {index_sha[:12]} != deps.json {expected[:12]}", stderr=True),
+                file=sys.stderr,
+            )
+            ok = False
+        elif dirty:
+            print(cp.red(f"[DIRTY] {name}: uncommitted changes in {rel_path}", stderr=True), file=sys.stderr)
+            ok = False
+        else:
+            print(cp.green(f"[OK] {name}: {actual[:12]} ({sub['branch']})"))
+
+    return 0 if ok else 1
+
+
+def cmd_status(repo_root: Path) -> int:
+    deps = cp.load_deps(repo_root)
+    for sub in deps["submodules"]:
+        name = sub["name"]
+        sub_dir = repo_root / sub["path"]
+        branch = sub["branch"]
+        pinned = sub["commit"]
+
+        if not (sub_dir / ".git").exists():
+            print(cp.yellow(f"{name}: not initialized"))
+            continue
+
+        git(sub_dir, "fetch", "origin", branch, "--quiet")
+        upstream = git(sub_dir, "rev-parse", f"origin/{branch}")
+        if pinned == upstream:
+            print(cp.green(f"{name}: up to date at {pinned[:12]} (origin/{branch})"))
+            continue
+
+        behind = int(git(sub_dir, "rev-list", "--count", f"{pinned}..{upstream}"))
+        ahead = int(git(sub_dir, "rev-list", "--count", f"{upstream}..{pinned}"))
+        changed = git(sub_dir, "diff", "--name-only", f"{pinned}..{upstream}").splitlines()
+        if ahead > 0:
+            print(
+                cp.yellow(
+                    f"{name}: diverged from origin/{branch} "
+                    f"({ahead} ahead, {behind} behind; pinned {pinned[:12]}, upstream {upstream[:12]})"
+                )
+            )
+        else:
+            print(
+                cp.yellow(
+                    f"{name}: {behind} commit(s) behind origin/{branch} "
+                    f"({pinned[:12]} -> {upstream[:12]}, {len(changed)} file(s) changed)"
+                )
+            )
+    return 0
+
+
+def cmd_update(repo_root: Path, target: str, skip_tests: bool) -> int:
+    deps_path = repo_root / "deps.json"
+    deps = json.loads(deps_path.read_text(encoding="utf-8"))
+    names = {s["name"] for s in deps["submodules"]}
+    if target != "all" and target not in names:
+        print(cp.red(f"Unknown submodule '{target}'. Choose from: all, {', '.join(sorted(names))}", stderr=True), file=sys.stderr)
+        return 1
+
+    # Preflight: ensure every target submodule is initialized and clean before touching git state.
+    selected = [s for s in deps["submodules"] if target == "all" or s["name"] == target]
+    for sub in selected:
+        sub_dir = repo_root / sub["path"]
+        if not sub_dir.is_dir() or not (sub_dir / ".git").exists():
+            print(
+                cp.red(f"Submodule '{sub['name']}' is not initialized at {sub['path']}. Run 'git submodule update --init --recursive'.", stderr=True),
+                file=sys.stderr,
+            )
+            return 1
+        if git(sub_dir, "status", "--porcelain"):
+            print(
+                cp.red(f"Submodule '{sub['name']}' has uncommitted changes in {sub['path']}. Clean it first.", stderr=True),
+                file=sys.stderr,
+            )
+            return 1
+
+    updated: list[str] = []
+    for sub in selected:
+        sub_dir = repo_root / sub["path"]
+        branch = sub["branch"]
+        git(sub_dir, "fetch", "origin", branch, "--quiet")
+        new_sha = git(sub_dir, "rev-parse", f"origin/{branch}")
+        old_sha = sub["commit"]
+        if new_sha == old_sha:
+            print(cp.dim(f"{sub['name']}: already at {old_sha[:12]}"))
+            continue
+        git(sub_dir, "checkout", new_sha, "--quiet")
+        git(repo_root, "add", "--", sub["path"])
+        sub["commit"] = new_sha
+        # Persist deps.json after each submodule so a later failure never leaves lock/gitlink skewed.
+        deps_path.write_text(json.dumps(deps, indent=2) + "\n", encoding="utf-8")
+        updated.append(f"{sub['name']} {old_sha[:12]} -> {new_sha[:12]}")
+        print(cp.cyan(f"Updated {sub['name']}: {old_sha[:12]} -> {new_sha[:12]}"))
+
+    if not updated:
+        print(cp.green("All selected submodules are already up to date."))
+        return 0
+
+    gen_res = subprocess.run([sys.executable, str(repo_root / "bin" / "cp_gen_snippets")], cwd=repo_root)
+    if gen_res.returncode != 0:
+        return gen_res.returncode
+
+    if not skip_tests:
+        test_script = repo_root / "scripts" / "test.py"
+        if test_script.is_file():
+            test_res = subprocess.run([sys.executable, str(test_script)], cwd=repo_root)
+            if test_res.returncode != 0:
+                print(cp.red("Tests failed after dependency update. Inspect before committing.", stderr=True), file=sys.stderr)
+                return test_res.returncode
+
+    print(cp.green("Dependency update complete. Review git diff and commit deps.json + submodules."))
+    return 0
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_deps",
+        description="Verify pinned upstream submodules, check drift, or update deps.json.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("verify", help="Verify all submodules match deps.json and are clean")
+    sub.add_parser("status", help="Fetch upstream heads and report commit distance without editing files")
+    upd = sub.add_parser("update", help="Advance submodule(s) to upstream HEAD, regenerate snippets, and run tests")
+    upd.add_argument("target", nargs="?", default="all", help="Submodule name (neal, kactl, benq) or all")
+    upd.add_argument("--skip-tests", action="store_true", help="Skip running scripts/test.py after update")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    repo_root = cp.find_repo_root()
+    if args.command == "verify":
+        return cmd_verify(repo_root)
+    if args.command == "status":
+        return cmd_status(repo_root)
+    if args.command == "update":
+        return cmd_update(repo_root, args.target, args.skip_tests)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

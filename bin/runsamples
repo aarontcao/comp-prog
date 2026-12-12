@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Compile a C++23 solution and run it against <name>-*.in / <name>-*.out samples."""
+
+from __future__ import annotations
+
+import argparse
+import glob as glob_mod
+import math
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+def natural_sample_key(path: Path) -> tuple[int, str]:
+    m = re.search(r"-(\d+)\.in$", path.name)
+    return (int(m.group(1)) if m else 10**9, path.name)
+
+
+def normalize_lines(text: str) -> list[str]:
+    lines = [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+    while lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def compare_outputs(actual: str, expected: str, *, exact: bool, float_eps: float | None) -> bool:
+    if exact:
+        return actual.replace("\r\n", "\n") == expected.replace("\r\n", "\n")
+
+    if float_eps is not None:
+        a_toks = actual.split()
+        e_toks = expected.split()
+        if len(a_toks) != len(e_toks):
+            return False
+        for a, e in zip(a_toks, e_toks):
+            if a == e:
+                continue
+            try:
+                af = float(a)
+                ef = float(e)
+            except ValueError:
+                return False
+            if math.isnan(af) or math.isnan(ef):
+                return False
+            if math.isinf(af) or math.isinf(ef):
+                if af != ef:
+                    return False
+                continue
+            diff = abs(af - ef)
+            if diff > float_eps and diff > float_eps * max(1.0, abs(ef)):
+                return False
+        return True
+
+    return normalize_lines(actual) == normalize_lines(expected)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="runsamples",
+        description="Compile a C++23 solution and verify against <name>-*.in/.out sample pairs.",
+    )
+    parser.add_argument("target", help="Problem stem or source file (e.g. A or A.cc)")
+    parser.add_argument("-f", "--fast", action="store_true", help="Fast compile (-O2 only, no sanitizers or dbg)")
+    parser.add_argument("--clang", action="store_true", help="Compile with clang++ instead of default g++")
+    parser.add_argument("--cxx", help="Explicit compiler binary override")
+    parser.add_argument("--std", default="c++23", help="C++ standard (default: c++23)")
+    parser.add_argument("-t", "--timeout", type=float, default=5.0, help="Per-sample timeout in seconds (default: 5.0)")
+    parser.add_argument("-s", "--sample", type=int, help="Run only sample number N (<stem>-N.in)")
+    parser.add_argument("--exact", action="store_true", help="Require exact byte-for-byte whitespace match")
+    parser.add_argument("--float", dest="float_eps", type=float, default=None, help="Compare numeric tokens with eps tolerance")
+    parser.add_argument("-c", "--copy", action="store_true", help="Copy source via cp_copy when all samples pass")
+    parser.add_argument("--force", action="store_true", help="Force recompile even if cached binary is up to date")
+    args = parser.parse_args()
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be a finite positive number")
+    if args.float_eps is not None and (not math.isfinite(args.float_eps) or args.float_eps < 0):
+        parser.error("--float must be a finite non-negative number")
+    if args.exact and args.float_eps is not None:
+        parser.error("--exact and --float cannot be used together")
+    return args
+
+
+def main() -> int:
+    args = parse_args()
+    try:
+        src = cp.resolve_source(args.target)
+    except FileNotFoundError as exc:
+        print(cp.red(str(exc), stderr=True), file=sys.stderr)
+        return 1
+
+    mode_label = "[FAST MODE]" if args.fast else "[DEBUG MODE]"
+    mode_color = cp.cyan if args.fast else cp.yellow
+    try:
+        binary, compiled, comp_time, compiler = cp.compile_cached(
+            src,
+            fast=args.fast,
+            use_clang=args.clang,
+            compiler_override=args.cxx,
+            std=args.std,
+            force=args.force,
+        )
+    except RuntimeError as exc:
+        print(cp.red(f"{mode_label} {exc}", stderr=True), file=sys.stderr)
+        return 1
+
+    comp_name = Path(compiler).name
+    if compiled:
+        print(f"{mode_color(mode_label)} Compiling {src.name} with {comp_name} ({args.std}) in {comp_time:.2f}s.")
+    else:
+        print(f"{mode_color(mode_label)} Using cached {src.name} ({comp_name}, {args.std}).")
+
+    stem = src.stem
+    if args.sample is not None:
+        inputs = [src.parent / f"{stem}-{args.sample}.in"]
+        if not inputs[0].is_file():
+            print(cp.red(f"Sample file not found: {inputs[0]}", stderr=True), file=sys.stderr)
+            return 1
+    else:
+        inputs = sorted(src.parent.glob(f"{glob_mod.escape(stem)}-*.in"), key=natural_sample_key)
+
+    if not inputs:
+        print(cp.yellow(f"No sample inputs found matching {stem}-*.in (compilation succeeded)."))
+        return 0
+
+    passed = 0
+    failed = 0
+    for in_path in inputs:
+        out_path = in_path.with_suffix(".out")
+        sample_name = in_path.stem
+        print(f"\n{cp.bold(f'=== {sample_name} ===')}")
+        res = cp.run_with_metrics(
+            [str(binary)],
+            stdin_bytes=in_path.read_bytes(),
+            timeout=args.timeout,
+            cwd=src.parent,
+        )
+        print(f"Memory: {res.peak_rss_kb} KB | Time: {res.wall_seconds:.3f}s")
+
+        if res.stderr.strip():
+            print(cp.yellow("--- stderr (dbg) ---"))
+            print(res.stderr.rstrip("\n"))
+
+        if res.timed_out:
+            print(cp.red(f"TLE (exceeded {args.timeout:.1f}s)"))
+            failed += 1
+            continue
+
+        if res.returncode != 0:
+            sig_info = f"signal {res.signal_num}" if res.signal_num else f"exit {res.returncode}"
+            print(cp.red(f"RTE ({sig_info})"))
+            if res.stdout.strip():
+                print(cp.dim("--- partial stdout ---"))
+                print(res.stdout.rstrip("\n"))
+            failed += 1
+            continue
+
+        if not out_path.is_file():
+            print(cp.cyan("Output (no .out file to compare):"))
+            print(res.stdout.rstrip("\n"))
+            passed += 1
+            continue
+
+        expected = out_path.read_text(encoding="utf-8", errors="replace")
+        ok = compare_outputs(res.stdout, expected, exact=args.exact, float_eps=args.float_eps)
+        if ok:
+            print(cp.green("Passed"))
+            passed += 1
+        else:
+            print(cp.red("Wrong Answer"))
+            print(cp.bold("Output:"))
+            print(res.stdout.rstrip("\n") or cp.dim("<empty>"))
+            print(cp.bold("Expected:"))
+            print(expected.rstrip("\n") or cp.dim("<empty>"))
+            failed += 1
+
+    print()
+    total = passed + failed
+    if failed == 0:
+        print(cp.green(cp.bold(f"ALL PASSED ({passed}/{total})")))
+        if args.copy:
+            cp_copy = Path(__file__).resolve().parent / "cp_copy"
+            copy_res = subprocess.run([sys.executable, str(cp_copy), str(src)])
+            if copy_res.returncode != 0:
+                return copy_res.returncode
+        return 0
+
+    print(cp.red(cp.bold(f"FAILED ({passed}/{total} passed, {failed} failed)")))
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

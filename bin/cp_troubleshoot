@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Quick terminal contest debugging checklist (reads Benq's pinned troubleshoot.txt)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+SECTION_ALIASES: dict[str, str] = {
+    "gen": "General",
+    "general": "General",
+    "pre": "Pre-submit",
+    "presubmit": "Pre-submit",
+    "wa": "Wrong answer",
+    "geo": "Geometry",
+    "rte": "Runtime error",
+    "re": "Runtime error",
+    "tle": "Time limit exceeded",
+    "mle": "Memory limit exceeded",
+}
+
+FALLBACK_SECTIONS: dict[str, list[str]] = {
+    "Pre-submit": [
+        "Test small edge cases (n=0, n=1, all equal, max constraints).",
+        "Check 64-bit integer overflow (int64_t / __int128).",
+        "Verify fast I/O and no stray debug output.",
+    ],
+    "Wrong answer": [
+        "Re-read the statement, constraints, and output format.",
+        "Check uninitialized variables and clearing globals between test cases.",
+        "Write a brute force and run cp_stress.",
+    ],
+    "Time limit exceeded": [
+        "Check complexity, hidden log factors, and pass-by-value copies.",
+        "Watch out for unordered_map anti-hash tests or multiset::count().",
+    ],
+    "Runtime error": [
+        "Run under runsamples debug mode (ASan + UBSan + _GLIBCXX_DEBUG).",
+        "Check division/modulo by zero, out-of-bounds, and recursion depth.",
+    ],
+    "Memory limit exceeded": [
+        "Compute peak memory of arrays/containers and clear per test case.",
+    ],
+    "Geometry": [
+        "Stay in integers where possible; clamp acos/asin inputs to [-1, 1].",
+        "Check collinear, coincident, and degenerate cases.",
+    ],
+}
+
+
+def load_sections(repo_root: Path) -> dict[str, list[str]]:
+    src = repo_root / "Programs" / "benq" / "Implementations" / "content" / "contest" / "troubleshoot.txt"
+    if not src.is_file():
+        return FALLBACK_SECTIONS
+
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for raw in src.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.endswith(":") and not line.startswith("-"):
+            current = line[:-1]
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    return sections or FALLBACK_SECTIONS
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_troubleshoot",
+        description="Display Benq/KACTL contest debugging checklists.",
+    )
+    parser.add_argument(
+        "topic",
+        nargs="?",
+        default="all",
+        choices=["all", "gen", "pre", "wa", "tle", "mle", "rte", "geo"],
+        help="Checklist topic (default: all)",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    sections = load_sections(cp.find_repo_root())
+
+    if args.topic == "all":
+        selected = list(sections.keys())
+    else:
+        wanted = SECTION_ALIASES[args.topic]
+        selected = [k for k in sections if k.lower() == wanted.lower()]
+
+    for name in selected:
+        print(cp.bold(cp.cyan(f"=== {name} ===")))
+        for item in sections[name]:
+            print(f"  - {item}")
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

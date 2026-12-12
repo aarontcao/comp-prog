@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Compile a C++23 solution and run it interactively on live stdin/stdout."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_run",
+        description="Compile and run a C++23 solution interactively against stdin.",
+    )
+    parser.add_argument("target", help="Problem stem or source file (e.g. A or A.cc)")
+    parser.add_argument("-f", "--fast", action="store_true", help="Fast compile (-O2 only)")
+    parser.add_argument("--clang", action="store_true", help="Use clang++")
+    parser.add_argument("--cxx", help="Explicit compiler override")
+    parser.add_argument("--std", default="c++23", help="C++ standard (default: c++23)")
+    parser.add_argument("prog_args", nargs="*", help="Arguments passed to the compiled binary")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    try:
+        src = cp.resolve_source(args.target)
+        binary, compiled, comp_time, compiler = cp.compile_cached(
+            src,
+            fast=args.fast,
+            use_clang=args.clang,
+            compiler_override=args.cxx,
+            std=args.std,
+        )
+    except (FileNotFoundError, RuntimeError) as exc:
+        print(cp.red(str(exc), stderr=True), file=sys.stderr)
+        return 1
+
+    if compiled:
+        print(cp.dim(f"Compiled {src.name} with {Path(compiler).name} in {comp_time:.2f}s.", stderr=True), file=sys.stderr)
+
+    env = os.environ.copy()
+    env.setdefault("ASAN_OPTIONS", "detect_leaks=0")
+
+    res = subprocess.run([str(binary), *args.prog_args], cwd=src.parent, env=env)
+    return res.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

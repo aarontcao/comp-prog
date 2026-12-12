@@ -1,0 +1,12 @@
+[submodule "Programs/neal"]
+	path = Programs/neal
+	url = https://github.com/nealwu/competitive-programming.git
+	branch = master
+[submodule "Programs/kactl"]
+	path = Programs/kactl
+	url = https://github.com/kth-competitive-programming/kactl.git
+	branch = main
+[submodule "Programs/benq"]
+	path = Programs/benq
+	url = https://github.com/bqi343/cp-notebook.git
+	branch = master

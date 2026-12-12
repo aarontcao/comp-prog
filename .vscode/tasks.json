@@ -1,0 +1,82 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "CP: runsamples (debug)",
+      "type": "shell",
+      "command": "${workspaceFolder}/bin/runsamples",
+      "args": ["${file}"],
+      "options": {
+        "cwd": "${fileDirname}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "CP: runsamples (fast)",
+      "type": "shell",
+      "command": "${workspaceFolder}/bin/runsamples",
+      "args": ["--fast", "${file}"],
+      "options": {
+        "cwd": "${fileDirname}"
+      },
+      "group": "test",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "CP: copy solution",
+      "type": "shell",
+      "command": "${workspaceFolder}/bin/cp_copy",
+      "args": ["${file}"],
+      "options": {
+        "cwd": "${fileDirname}"
+      },
+      "presentation": {
+        "reveal": "silent"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "CP: stress test",
+      "type": "shell",
+      "command": "${workspaceFolder}/bin/cp_stress",
+      "args": ["${file}"],
+      "options": {
+        "cwd": "${fileDirname}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "CP: code hash",
+      "type": "shell",
+      "command": "${workspaceFolder}/bin/cp_hash",
+      "args": ["${file}"],
+      "options": {
+        "cwd": "${fileDirname}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

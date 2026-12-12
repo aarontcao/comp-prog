@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Create the next <stem>-k.in and <stem>-k.out sample pair."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+def next_sample_index(directory: Path, stem: str) -> int:
+    highest = 0
+    pattern = re.compile(rf"^{re.escape(stem)}-(\d+)\.(in|out)$")
+    for path in directory.iterdir():
+        m = pattern.match(path.name)
+        if m:
+            highest = max(highest, int(m.group(1)))
+    return highest + 1
+
+
+def read_block(prompt: str) -> str:
+    print(cp.cyan(f"{prompt} (finish with Ctrl-D on an empty line):"))
+    lines: list[str] = []
+    try:
+        while True:
+            lines.append(input())
+    except EOFError:
+        pass
+    print()
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_add_sample",
+        description="Append a custom <stem>-k.in and <stem>-k.out sample pair.",
+    )
+    parser.add_argument("target", help="Problem stem or source file (e.g. A or A.cc)")
+    parser.add_argument("-i", "--input", dest="inp_text", help="Input string (non-interactive)")
+    parser.add_argument("-o", "--output", dest="out_text", help="Expected output string (non-interactive)")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    p = Path(args.target)
+    if p.suffix in (".cc", ".cpp", ".cxx"):
+        directory = p.parent.resolve()
+        stem = p.stem
+    else:
+        directory = Path.cwd()
+        stem = p.name
+
+    idx = next_sample_index(directory, stem)
+    in_path = directory / f"{stem}-{idx}.in"
+    out_path = directory / f"{stem}-{idx}.out"
+
+    if args.inp_text is not None:
+        inp = args.inp_text if args.inp_text.endswith("\n") else args.inp_text + "\n"
+        out = "" if args.out_text is None else (args.out_text if args.out_text.endswith("\n") else args.out_text + "\n")
+    else:
+        inp = read_block(f"Enter input for {in_path.name}")
+        out = read_block(f"Enter expected output for {out_path.name}")
+
+    in_path.write_text(inp, encoding="utf-8")
+    out_path.write_text(out, encoding="utf-8")
+    print(cp.green(f"Created {in_path.name} and {out_path.name}"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Stress-test a solution against a brute-force reference with a random generator."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _cp_common as cp  # noqa: E402
+
+
+def normalize(text: str) -> list[str]:
+    lines = [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+    while lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="cp_stress",
+        description="Stress-test <sol> against <brute> using <gen> <seed>.",
+    )
+    parser.add_argument("sol", help="Solution stem or file (e.g. A or A.cc)")
+    parser.add_argument("brute", nargs="?", default="brute", help="Brute-force stem or file (default: brute)")
+    parser.add_argument("gen", nargs="?", default="gen", help="Generator stem or file (default: gen)")
+    parser.add_argument("-n", "--tests", type=int, default=1000, help="Number of random tests (default: 1000)")
+    parser.add_argument("--seed", type=int, default=1, help="Starting seed (default: 1)")
+    parser.add_argument("-t", "--timeout", type=float, default=3.0, help="Per-run timeout in seconds (default: 3.0)")
+    parser.add_argument("-f", "--fast", action="store_true", help="Compile solution in fast mode (brute/gen always fast)")
+    parser.add_argument("--clang", action="store_true", help="Compile with clang++")
+    parser.add_argument("--init", action="store_true", help="Scaffold brute.cc and gen.cc if missing and exit")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    repo_root = cp.find_repo_root()
+
+    if args.init:
+        cwd = Path.cwd()
+        for stem, tmpl in ((args.brute, "stress_brute.cc"), (args.gen, "stress_gen.cc")):
+            dest = cwd / (stem if stem.endswith((".cc", ".cpp")) else f"{stem}.cc")
+            if not dest.exists():
+                shutil.copyfile(repo_root / "templates" / tmpl, dest)
+                print(cp.green(f"Created {dest}"))
+            else:
+                print(cp.dim(f"Exists: {dest}"))
+        return 0
+
+    try:
+        sol_src = cp.resolve_source(args.sol)
+        brute_src = cp.resolve_source(args.brute)
+        gen_src = cp.resolve_source(args.gen)
+    except FileNotFoundError as exc:
+        print(cp.red(str(exc), stderr=True), file=sys.stderr)
+        print(cp.dim("Tip: run 'cp_stress <sol> --init' to scaffold brute.cc and gen.cc.", stderr=True), file=sys.stderr)
+        return 1
+
+    try:
+        sol_bin, _, _, _ = cp.compile_cached(sol_src, fast=args.fast, use_clang=args.clang)
+        brute_bin, _, _, _ = cp.compile_cached(brute_src, fast=True, use_clang=args.clang)
+        gen_bin, _, _, _ = cp.compile_cached(gen_src, fast=True, use_clang=args.clang)
+    except RuntimeError as exc:
+        print(cp.red(str(exc), stderr=True), file=sys.stderr)
+        return 1
+
+    fail_in = sol_src.parent / f"{sol_src.stem}-fail.in"
+    fail_out = sol_src.parent / f"{sol_src.stem}-fail.out"
+
+    for i in range(args.tests):
+        seed = args.seed + i
+        gen_res = cp.run_with_metrics([str(gen_bin), str(seed)], timeout=args.timeout, cwd=sol_src.parent)
+        if gen_res.timed_out or gen_res.returncode != 0:
+            print(cp.red(f"Generator failed on seed {seed} (rc={gen_res.returncode})", stderr=True), file=sys.stderr)
+            if gen_res.stderr:
+                print(gen_res.stderr, file=sys.stderr)
+            return 1
+
+        inp_bytes = gen_res.stdout.encode("utf-8")
+        sol_res = cp.run_with_metrics([str(sol_bin)], stdin_bytes=inp_bytes, timeout=args.timeout, cwd=sol_src.parent)
+        brute_res = cp.run_with_metrics([str(brute_bin)], stdin_bytes=inp_bytes, timeout=args.timeout, cwd=sol_src.parent)
+
+        problem: str | None = None
+        if sol_res.timed_out:
+            problem = f"Solution TLE on seed {seed}"
+        elif sol_res.returncode != 0:
+            problem = f"Solution RTE (rc={sol_res.returncode}) on seed {seed}"
+        elif brute_res.timed_out or brute_res.returncode != 0:
+            problem = f"Brute failed (rc={brute_res.returncode}) on seed {seed}"
+        elif normalize(sol_res.stdout) != normalize(brute_res.stdout):
+            problem = f"Mismatch on seed {seed}"
+
+        if problem:
+            fail_in.write_bytes(inp_bytes)
+            fail_out.write_text(brute_res.stdout, encoding="utf-8")
+            print(cp.red(cp.bold(f"\nFAIL: {problem}")))
+            print(cp.yellow(f"Saved failing test to {fail_in.name} and expected output to {fail_out.name}"))
+            print(cp.bold("\n--- Input ---"))
+            print(gen_res.stdout.rstrip("\n"))
+            print(cp.bold("\n--- Solution Output ---"))
+            print(sol_res.stdout.rstrip("\n") or cp.dim("<empty>"))
+            if sol_res.stderr.strip():
+                print(cp.yellow("--- Solution stderr ---"))
+                print(sol_res.stderr.rstrip("\n"))
+            print(cp.bold("\n--- Brute Output ---"))
+            print(brute_res.stdout.rstrip("\n") or cp.dim("<empty>"))
+            return 1
+
+        if (i + 1) % 50 == 0 or i + 1 == args.tests:
+            print(f"Passed {i + 1}/{args.tests} tests (last seed {seed})", flush=True)
+
+    print(cp.green(cp.bold(f"All {args.tests} stress tests passed.")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

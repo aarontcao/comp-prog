@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "local_libraries": [
+    {
+      "name": "custom",
+      "path": "Programs/custom",
+      "snippet_prefix": "custom",
+      "library_globs": [
+        "**/*.cc",
+        "**/*.cpp",
+        "**/*.h",
+        "**/*.hpp"
+      ],
+      "description": "Personal snippets and compatibility shims for KACTL and Benq."
+    }
+  ],
+  "submodules": [
+    {
+      "name": "neal",
+      "path": "Programs/neal",
+      "url": "https://github.com/nealwu/competitive-programming.git",
+      "branch": "master",
+      "commit": "f6534288d71807f0f373db2b851334e2e043a2e0",
+      "license": "Unspecified (see upstream repository)",
+      "snippet_prefix": "neal",
+      "library_root": "Programs/neal",
+      "library_globs": [
+        "**/*.cc"
+      ],
+      "description": "Neal Wu's standalone C++ competitive programming library."
+    },
+    {
+      "name": "kactl",
+      "path": "Programs/kactl",
+      "url": "https://github.com/kth-competitive-programming/kactl.git",
+      "branch": "main",
+      "commit": "a699a7a26a2e61d0fdac07fc3f062c7661420009",
+      "license": "CC0-1.0 (mostly; see per-file headers)",
+      "snippet_prefix": "kactl",
+      "library_root": "Programs/kactl/content",
+      "library_globs": [
+        "**/*.h"
+      ],
+      "description": "KTH Algorithm Competition Template Library."
+    },
+    {
+      "name": "benq",
+      "path": "Programs/benq",
+      "url": "https://github.com/bqi343/cp-notebook.git",
+      "branch": "master",
+      "commit": "292c614b7b83c355b188234966b3b336bc009f16",
+      "license": "CC0-1.0",
+      "snippet_prefix": "benq",
+      "library_root": "Programs/benq/Implementations/content",
+      "library_globs": [
+        "**/*.h",
+        "**/*.cpp"
+      ],
+      "exclude_globs": [
+        "contest/old/**",
+        "contest/Template*.cpp",
+        "contest/template*.cpp"
+      ],
+      "description": "Benjamin Qi's competitive programming notebook and tooling."
+    }
+  ]
+}
