@@ -177,6 +177,23 @@ def detect_compiler(use_clang: bool = False, override: str | None = None) -> tup
     raise RuntimeError("No C++ compiler found")
 
 
+def _darwin_major_version() -> int:
+    if sys.platform != "darwin":
+        return 0
+    try:
+        return int(os.uname().release.split(".", 1)[0])
+    except Exception:
+        return 0
+
+
+def _gcc_major_version(compiler: str) -> int | None:
+    try:
+        out = subprocess.check_output([compiler, "-dumpversion"], text=True, stderr=subprocess.DEVNULL).strip()
+        return int(out.split(".", 1)[0])
+    except Exception:
+        return None
+
+
 def build_compile_cmd(
     src: Path,
     out_bin: Path,
@@ -196,6 +213,12 @@ def build_compile_cmd(
         f"-I{root / 'templates'}",
     ]
     if not fast:
+        san_flag = "-fsanitize=address,undefined"
+        # GCC < 16 libasan deadlocks during init on macOS 26+ (darwin kernel >= 25).
+        if not is_clang and _darwin_major_version() >= 25:
+            major = _gcc_major_version(compiler)
+            if major is not None and major < 16:
+                san_flag = "-fsanitize=undefined"
         cmd.extend([
             "-Wall",
             "-Wextra",
@@ -204,7 +227,7 @@ def build_compile_cmd(
             "-Wno-sign-conversion",
             "-DLOCAL",
             "-DNEAL_DEBUG",
-            "-fsanitize=address,undefined",
+            san_flag,
         ])
         if not (is_clang and sys.platform == "darwin"):
             cmd.append("-D_GLIBCXX_DEBUG")
