@@ -1,6 +1,9 @@
-# Agent / local notes (never track)
+# Agent / local notes and secrets (never track)
 CLAUDE.md
 AGENTS.md
+.env
+.env.*
+*.local
 
 # Generated locally from pinned submodules (never commit third-party code)
 .vscode/cp.code-snippets

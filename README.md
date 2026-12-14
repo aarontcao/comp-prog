@@ -1,10 +1,10 @@
 # comp-prog
 
-Modern C++23 competitive programming workflow modeled on Neal Wu's contest setup. It combines pinned algorithm libraries from Neal Wu, KACTL, and Benq with zero-dependency CLI tools for Codeforces, AtCoder, LeetCode, CSES, and USACO.
+This is my C++23 competitive programming setup, modeled on [Neal Wu's contest workflow](https://github.com/nealwu/competitive-programming) (from his [Codeforces screencasts](https://www.youtube.com/@nealwu)). It pins [Neal's library](https://github.com/nealwu/competitive-programming), [KACTL](https://github.com/kth-competitive-programming/kactl), and [Benq's cp-notebook](https://github.com/bqi343/cp-notebook) as submodules. The scripts in [bin/](bin/) cover [Codeforces](https://codeforces.com/), [AtCoder](https://atcoder.jp/), [LeetCode](https://leetcode.com/), [CSES](https://cses.fi/), and [USACO](https://usaco.org/).
 
-## Quick start
+## Setup
 
-Clone with submodules and run the idempotent bootstrapper:
+Clone with submodules and run [scripts/setup.sh](scripts/setup.sh) (it's idempotent and checks macOS, Debian/Ubuntu, and Arch toolchains):
 
 ```bash
 git clone --recurse-submodules https://github.com/aarontcao/comp-prog.git ~/github/comp-prog
@@ -13,91 +13,54 @@ cd ~/github/comp-prog
 ./scripts/setup.sh --check
 ```
 
-Open a new shell (or run `source ~/github/comp-prog/bin/cp_env.sh`) to load `CP_ROOT`, `PATH`, and aliases (`cpcd`, `rs`, `rsf`, `cpr`, `cpc`, `cph`, `cpt`).
+Open a new shell (or run `source ~/github/comp-prog/bin/cp_env.sh`) to load `CP_ROOT`, `PATH`, and the short aliases in [bin/cp_env.sh](bin/cp_env.sh).
 
-## Contest workflows
+## Running a contest
 
-### Codeforces (saved HTML, Neal Wu style)
+For [Codeforces](https://codeforces.com/), run `cp_new cf Round-1062`, save the contest's `/problems` page as `Problems - Codeforces.html`, and run [cf_sample_gen](bin/cf_sample_gen). That extracts `A-1.in`/`.out` sample pairs and creates starter `.cc` files (auto-detecting single vs. multi-test from [templates/](templates/)). Test with `rs A` ([runsamples](bin/runsamples) with [ASan](https://clang.llvm.org/docs/AddressSanitizer.html), [UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html), and `_GLIBCXX_DEBUG`) or `rsf A` (`-O2`), then copy with `cpc A`.
 
-1. Run `cp_new cf Round-1062` and enter the folder.
-2. Open `codeforces.com/contest/<id>/problems` in a browser and save the page as `Problems - Codeforces.html`.
-3. Run `cf_sample_gen` to extract `A-1.in/.out` sample pairs and generate `A.cc` through the last problem with multi-test detection.
-4. Edit `A.cc`, test with `rs A` (debug mode with ASan, UBSan, and `_GLIBCXX_DEBUG`) or `rsf A` (fast `-O2` mode), and copy with `cpc A`.
+If you'd rather pull samples from the browser, start [cp_listen](bin/cp_listen) on port `10043` and click [Competitive Companion](https://github.com/jmerle/competitive-companion). Over SSH, forward the port with `ssh -R 10043:127.0.0.1:10043 <host>`.
 
-### Competitive Companion (Codeforces, AtCoder, LeetCode, CSES, USACO)
+On [LeetCode](https://leetcode.com/), `cp_new lc Weekly-480` creates `Q1.cc` from [templates/leetcode.cc](templates/leetcode.cc) and [templates/lc_prelude.h](templates/lc_prelude.h). Keep `class Solution` outside `#ifdef LOCAL` and put your local test driver inside it. Add JSON samples like `[1,null,2,3]` with [cp_add_sample](bin/cp_add_sample), run `rs Q1`, and copy the stripped file with `cpc Q1`.
 
-Start `cp_listen` on port `10043` and click the Competitive Companion browser extension. Over SSH, forward the port with `ssh -R 10043:127.0.0.1:10043 <host>`.
+![runsamples debug and fast output with cp_hash and cp_deps verify](assets/runsamples.png)
 
-### LeetCode contests
+## Scripts
 
-1. Run `cp_new lc Weekly-480`.
-2. Edit `Q1.cc`. Keep `class Solution` outside `#ifdef LOCAL` and put the test driver inside `#ifdef LOCAL`.
-3. Add sample inputs in LeetCode JSON format (such as `[1,null,2,3]`) with `cp_add_sample Q1`, then run `rs Q1`.
-4. Run `cpc Q1` to copy the file with `#ifdef LOCAL` blocks stripped for submission.
+Everything in [bin/](bin/) uses only the Python 3.11+ standard library:
 
-## CLI tools
+- [runsamples](bin/runsamples) (`rs`, `rsf`): compiles C++23 with binary caching, prints wall time and peak RSS via `wait4`, shows `dbg()` stderr, and diffs outputs.
+- [cf_sample_gen](bin/cf_sample_gen) and [cp_listen](bin/cp_listen): pull samples from saved Codeforces HTML or [Competitive Companion](https://github.com/jmerle/competitive-companion).
+- [cp_new](bin/cp_new) and [cp_add_sample](bin/cp_add_sample): scaffold contest folders and append `<stem>-k.in`/`.out` sample pairs.
+- [cp_run](bin/cp_run) (`cpr`) and [cp_stress](bin/cp_stress): run interactively on stdin, or stress-test with a brute force and generator (saving failures to `<stem>-fail.in`).
+- [cp_copy](bin/cp_copy) (`cpc`): copies source via [OSC 52](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html) (works over SSH and tmux), `pbcopy`, `wl-copy`, or `xclip`, stripping `#ifdef LOCAL` on LeetCode files.
+- [cp_hash](bin/cp_hash) (`cph`) and [cp_troubleshoot](bin/cp_troubleshoot) (`cpt`): print the 6-character [KACTL](https://github.com/kth-competitive-programming/kactl/blob/main/content/contest/hash.sh)/Benq hash, or show [Benq's debugging checklists](https://github.com/bqi343/cp-notebook/blob/master/Implementations/content/contest/troubleshoot.txt).
+- [cp_gen_snippets](bin/cp_gen_snippets) and [cp_deps](bin/cp_deps): build local VS Code snippets and verify or update pinned submodules in [deps.json](deps.json).
 
-All tools in `bin/` require Python 3.11+ standard library only:
+## Editors
 
-| Tool | Purpose |
-| --- | --- |
-| `runsamples` (`rs`, `rsf`) | Compile C++23 with binary caching, print wall time and peak RSS via `wait4`, show `dbg()` stderr, and compare sample outputs (`--clang`, `--fast`, `--float`, `--exact`, `-c`). |
-| `cf_sample_gen` | Parse saved `Problems - Codeforces.html` into `<stem>-k.in/.out` and starter `.cc` files. |
-| `cp_new` | Scaffold `cf`, `atcoder`, `lc`, `cses`, `usaco`, or `practice` contest directories. |
-| `cp_listen` | Competitive Companion HTTP listener on `127.0.0.1:10043`. |
-| `cp_run` (`cpr`) | Compile and run interactively against stdin. |
-| `cp_stress` | Stress-test a solution against a brute force and random generator, saving failures to `<stem>-fail.in`. |
-| `cp_copy` (`cpc`) | Copy source via OSC 52 (over SSH/tmux), `pbcopy`, `wl-copy`, or `xclip`. Strips `#ifdef LOCAL` for LeetCode files. |
-| `cp_add_sample` | Append the next `<stem>-k.in` and `<stem>-k.out` pair. |
-| `cp_hash` (`cph`) | Print the 6-character KACTL/Benq comment- and whitespace-invariant MD5 hash. |
-| `cp_troubleshoot` (`cpt`) | Show Benq/KACTL contest debugging checklists (`wa`, `tle`, `mle`, `rte`, `geo`, `pre`, `all`). |
-| `cp_gen_snippets` | Generate local `.vscode/cp.code-snippets` from the four library trees declared in `deps.json`. |
-| `cp_deps` | Verify pinned submodule SHAs (`verify`), inspect upstream drift (`status`), or update and retest (`update`). |
+For [Neovim](https://neovim.io/) ([LazyVim](https://www.lazyvim.org/)), [scripts/setup.sh](scripts/setup.sh) symlinks [editors/nvim/cp.lua](editors/nvim/cp.lua) to `~/.config/nvim/lua/plugins/cp.lua` (enable LazyVim's `editor.fzf` extra for [fzf-lua](https://github.com/ibhagwan/fzf-lua)). It picks the newest [clangd](https://clangd.llvm.org/) it can find and binds a few C++ keys:
 
-## Editor integration
+- `<leader>ci` fuzzy-searches all four library trees (`<Enter>` inserts with Neal's demo `main()` stripped, `<C-y>` yanks, `<C-v>` opens the full file).
+- `<leader>cr` and `<leader>cf` save and run `runsamples` in [Snacks.terminal](https://github.com/folke/snacks.nvim), while `<leader>cR` runs interactively.
+- `<leader>cy` copies the file with `cp_copy`, and `<leader>ch` prints its 6-character hash.
 
-### Neovim (LazyVim)
+![LazyVim fuzzy library picker searching KACTL, Benq, and Neal snippets](assets/nvim-library.png)
 
-`scripts/setup.sh` symlinks `editors/nvim/cp.lua` to `~/.config/nvim/lua/plugins/cp.lua`. Enable `fzf-lua` (such as LazyVim's `editor.fzf` extra) for `<leader>ci`. The plugin detects the newest `clangd` binary and binds buffer-local C++ keys:
+For a GUI, open [comp-prog.code-workspace](comp-prog.code-workspace) in [VS Code](https://code.visualstudio.com/) or [VSCodium](https://vscodium.com/) (setup installs [vscode-clangd](https://marketplace.visualstudio.com/items?itemName=llvm-vs-code-extensions.vscode-clangd) if `code` or `codium` is on `PATH`). Press `Cmd+Shift+B` (macOS) or `Ctrl+Shift+B` (Linux) to run `runsamples`, or type `neal_`, `kactl_`, `benq_`, or `custom_` for generated snippets. [compile_flags.txt](compile_flags.txt) and [.clangd](.clangd) give `clangd` C++23 flags and `-Itemplates` at any folder depth.
 
-- `<leader>ci`: Fuzzy-search all four library trees via `fzf-lua`. Press `<Enter>` to insert at cursor (stripping `#pragma once` and Neal demo `main()`). Press `<C-y>` to yank, or `<C-v>` to open the full file in a vertical split.
-- `<leader>cr` / `<leader>cf`: Save and run `runsamples` in debug or fast mode inside `Snacks.terminal`.
-- `<leader>cR`: Save and run interactively via `cp_run`.
-- `<leader>cy`: Copy solution with `cp_copy`.
-- `<leader>ch`: Display the 6-character code hash with `cp_hash`.
+## Pinned libraries
 
-### VS Code and VSCodium
+Upstream libraries are locked in both git submodules and [deps.json](deps.json), and [CI](.github/workflows/ci.yml) runs `cp_deps verify` so upstream commits don't drift by surprise. Generated VS Code snippets stay gitignored so this repo doesn't redistribute upstream code.
 
-Open `comp-prog.code-workspace`. `scripts/setup.sh` installs `llvm-vs-code-extensions.vscode-clangd` for `code` or `codium` when present and generates `.vscode/cp.code-snippets` locally (gitignored so upstream submodule code is never redistributed).
+| Name | Path | Upstream | License |
+| --- | --- | --- | --- |
+| `neal` | `Programs/neal` | [nealwu/competitive-programming](https://github.com/nealwu/competitive-programming) | Upstream terms |
+| `kactl` | `Programs/kactl` | [kth-competitive-programming/kactl](https://github.com/kth-competitive-programming/kactl) | CC0-1.0 (mostly; see file headers) |
+| `benq` | `Programs/benq` | [bqi343/cp-notebook](https://github.com/bqi343/cp-notebook) | CC0-1.0 |
 
-- Press `Cmd+Shift+B` (macOS) or `Ctrl+Shift+B` (Linux) to run `runsamples`.
-- Type `neal_`, `kactl_`, `benq_`, or `custom_` to expand generated snippets from `.vscode/cp.code-snippets`.
-- `compile_flags.txt` and `.clangd` provide C++23 flags and `-Itemplates` for `lc_prelude.h` at any nesting depth.
-
-## Pinned dependencies and anti-drift policy
-
-Upstream repositories are locked in both git submodule pointers and `deps.json`. Run `cp_deps verify` in local checks and CI to fail on any drift.
-
-| Name | Path | Upstream | Branch | License |
-| --- | --- | --- | --- | --- |
-| `neal` | `Programs/neal` | `nealwu/competitive-programming` | `master` | Upstream terms |
-| `kactl` | `Programs/kactl` | `kth-competitive-programming/kactl` | `main` | CC0-1.0 (mostly; see file headers) |
-| `benq` | `Programs/benq` | `bqi343/cp-notebook` | `master` | CC0-1.0 |
-
-Paste `Programs/custom/kactl_macros.h` above a KACTL snippet to compile inside a Neal-style template. Paste `Programs/custom/benq_macros.h` above a Benq snippet for the same purpose.
-
-Check upstream drift without modifying working trees:
-
-```bash
-cp_deps status
-```
-
-Update a dependency, regenerate local snippets, and run the verification suite:
-
-```bash
-cp_deps update all
-```
+Paste [Programs/custom/kactl_macros.h](Programs/custom/kactl_macros.h) or [Programs/custom/benq_macros.h](Programs/custom/benq_macros.h) above a KACTL or Benq snippet if you're dropping it into a Neal-style template. Run `cp_deps status` to check upstream drift, or `cp_deps update all` to bump, rebuild snippets, and retest.
 
 ## License
 
-Original scripts, templates, and editor configurations in this repository are licensed under the GNU Affero General Public License v3.0. See `LICENSE`. Each submodule in `Programs/` retains its upstream license and attribution.
+AGPL-3.0-or-later for my scripts, templates, and editor configs (see [LICENSE](LICENSE)). Each submodule under [Programs/](Programs/) keeps its own upstream license and attribution.

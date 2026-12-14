@@ -233,7 +233,7 @@ def build_compile_cmd(
             cmd.append("-D_GLIBCXX_DEBUG")
     if extra_flags:
         cmd.extend(extra_flags)
-    cmd.extend([str(src), "-o", str(out_bin)])
+    cmd.extend([src.name, "-o", str(out_bin)])
     return cmd
 
 
@@ -304,7 +304,7 @@ def compile_cached(
     )
     t0 = time.perf_counter()
     try:
-        res = subprocess.run(cmd)
+        res = subprocess.run(cmd, cwd=src.parent)
     except OSError as exc:
         if tmp_bin.exists():
             tmp_bin.unlink(missing_ok=True)
