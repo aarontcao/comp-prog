@@ -1,6 +1,6 @@
 # comp-prog
 
-This is my C++23 competitive programming setup, modeled on [Neal Wu's contest workflow](https://github.com/nealwu/competitive-programming) (from his [Codeforces screencasts](https://www.youtube.com/@nealwu)). It pins [Neal's library](https://github.com/nealwu/competitive-programming), [KACTL](https://github.com/kth-competitive-programming/kactl), and [Benq's cp-notebook](https://github.com/bqi343/cp-notebook) as submodules. The scripts in [bin/](bin/) cover [Codeforces](https://codeforces.com/), [AtCoder](https://atcoder.jp/), [LeetCode](https://leetcode.com/), [CSES](https://cses.fi/), and [USACO](https://usaco.org/).
+This is my C++23 competitive programming setup, modeled on [Neal Wu's contest workflow](https://github.com/nealwu/competitive-programming) (from his [Codeforces screencasts](https://www.youtube.com/@NealWuProgramming)). It pins [Neal's library](https://github.com/nealwu/competitive-programming), [KACTL](https://github.com/kth-competitive-programming/kactl), and [Benq's cp-notebook](https://github.com/bqi343/cp-notebook) as submodules. The scripts in [bin/](bin/) cover [Codeforces](https://codeforces.com/), [AtCoder](https://atcoder.jp/), [LeetCode](https://leetcode.com/), [CSES](https://cses.fi/), and [USACO](https://usaco.org/).
 
 ## Setup
 
